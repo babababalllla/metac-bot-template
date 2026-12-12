@@ -257,7 +257,7 @@ def fetch_polymarket_signals(
             ev_title = str(ev.get("title") or "")
             sample_qs = " ".join(str(m.get("question") or "") for m in open_mkts[:4])
             score = _token_overlap_score(query_terms, f"{ev_title} {sample_qs}")
-            if score < 0.34:
+            if score < 0.45:
                 continue
             prev = candidates.get(ev_id)
             if prev is None or score > prev[0]:

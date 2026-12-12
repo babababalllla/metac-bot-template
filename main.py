@@ -717,14 +717,14 @@ if __name__ == "__main__":
 
     if tier == "free":
         default_model = (
-            os.getenv("BOT_DEFAULT_MODEL") or "openrouter/nvidia/nemotron-3.5-super-vl:free"
+            os.getenv("BOT_DEFAULT_MODEL") or "openrouter/meta/muse-ember-1.1:free"
         ).strip()
         parser_model = (
             os.getenv("BOT_PARSER_MODEL") or "openrouter/meta/muse-ember-1.1:free"
         ).strip()
         default_fallbacks = [
             default_model.removeprefix("openrouter/"),
-            "meta/muse-ember-1.1:free",
+            "nvidia/nemotron-3.5-super-vl:free",
             "openrouter/free",
         ]
         parser_fallbacks = [
@@ -739,16 +739,24 @@ if __name__ == "__main__":
         llms_config["default"] = GeneralLlm(
             model=default_model,
             temperature=0.3,
-            timeout=120,
+            timeout=150,
+            max_tokens=4096,
             allowed_tries=3,
-            extra_body={"models": default_fallbacks},
+            extra_body={
+                "models": default_fallbacks,
+                "reasoning": {"effort": "low"},
+            },
         )
         llms_config["parser"] = GeneralLlm(
             model=parser_model,
             temperature=0.0,
             timeout=90,
+            max_tokens=2048,
             allowed_tries=3,
-            extra_body={"models": parser_fallbacks},
+            extra_body={
+                "models": parser_fallbacks,
+                "reasoning": {"effort": "low"},
+            },
         )
         llms_config["summarizer"] = llms_config["parser"]
         preds_per_report = 1
