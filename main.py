@@ -717,31 +717,43 @@ if __name__ == "__main__":
 
     if tier == "free":
         default_model = (
-            os.getenv("BOT_DEFAULT_MODEL") or "openrouter/google/gemma-4-31b-it:free"
+            os.getenv("BOT_DEFAULT_MODEL") or "openrouter/nvidia/nemotron-3.5-super-vl:free"
         ).strip()
         parser_model = (
-            os.getenv("BOT_PARSER_MODEL") or "openrouter/google/gemma-4-26b-a4b-it:free"
+            os.getenv("BOT_PARSER_MODEL") or "openrouter/meta/muse-ember-1.1:free"
         ).strip()
+        default_fallbacks = [
+            default_model.removeprefix("openrouter/"),
+            "meta/muse-ember-1.1:free",
+            "openrouter/free",
+        ]
+        parser_fallbacks = [
+            parser_model.removeprefix("openrouter/"),
+            "nvidia/nemotron-3.5-super-vl:free",
+            "openrouter/free",
+        ]
+        # Preserve order while deduplicating fallback list (OpenRouter accepts up to 3).
+        default_fallbacks = list(dict.fromkeys(default_fallbacks))[:3]
+        parser_fallbacks = list(dict.fromkeys(parser_fallbacks))[:3]
+
         llms_config["default"] = GeneralLlm(
             model=default_model,
             temperature=0.3,
             timeout=120,
             allowed_tries=3,
+            extra_body={"models": default_fallbacks},
         )
         llms_config["parser"] = GeneralLlm(
             model=parser_model,
             temperature=0.0,
             timeout=90,
             allowed_tries=3,
+            extra_body={"models": parser_fallbacks},
         )
-        llms_config["summarizer"] = GeneralLlm(
-            model=parser_model,
-            temperature=0.1,
-            timeout=90,
-            allowed_tries=3,
-        )
+        llms_config["summarizer"] = llms_config["parser"]
         preds_per_report = 1
         validation_samples = 1
+        enable_summary = False
     else:
         if os.getenv("BOT_DEFAULT_MODEL"):
             llms_config["default"] = GeneralLlm(
@@ -759,16 +771,18 @@ if __name__ == "__main__":
             )
         preds_per_report = 5
         validation_samples = 2
+        enable_summary = True
 
     print(
         f"⚙️  Model tier={tier} | researcher={researcher_name} | "
-        f"predictions_per_report={preds_per_report}"
+        f"predictions_per_report={preds_per_report} | summarize={enable_summary}"
     )
 
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
         predictions_per_research_report=preds_per_report,
         use_research_summary_to_forecast=False,
+        enable_summarize_research=enable_summary,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
@@ -818,11 +832,30 @@ if __name__ == "__main__":
         # the recommended target for smoke-testing your bot.
         # https://www.metaculus.com/tournament/bot-testing-area/
         template_bot.skip_previously_forecasted_questions = False
-        forecast_reports = asyncio.run(
-            template_bot.forecast_on_tournament(
-                "bot-testing-area", return_exceptions=True
+        if tier == "free":
+            max_test_q = int(os.getenv("BOT_MAX_TEST_QUESTIONS") or "3")
+            all_test_qs = client.get_all_open_questions_from_tournament(
+                "bot-testing-area"
             )
-        )
+            # Sample diverse question types (Binary, MultipleChoice, Numeric) first.
+            picked: list[MetaculusQuestion] = []
+            seen_types: set[type] = set()
+            for q in all_test_qs:
+                if type(q) not in seen_types and len(picked) < max_test_q:
+                    picked.append(q)
+                    seen_types.add(type(q))
+            for q in all_test_qs:
+                if q not in picked and len(picked) < max_test_q:
+                    picked.append(q)
+            forecast_reports = asyncio.run(
+                template_bot.forecast_questions(picked, return_exceptions=True)
+            )
+        else:
+            forecast_reports = asyncio.run(
+                template_bot.forecast_on_tournament(
+                    "bot-testing-area", return_exceptions=True
+                )
+            )
 
     template_bot.log_report_summary(forecast_reports)
     print_run_summary_banner(
