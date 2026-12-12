@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -40,6 +41,7 @@ from forecasting_tools import (
     clean_indents,
     structure_output,
 )
+from integrations.cross_market_researcher import CrossMarketResearcher
 from integrations.keenable_searcher import KeenableSearcher
 
 dotenv.load_dotenv()
@@ -157,6 +159,8 @@ class FallTemplateBot2026(ForecastBot):
                     use_advanced_filters=False,
                 )
                 research = await searcher.invoke(prompt)
+            elif researcher == "cross_market":
+                research = await CrossMarketResearcher().invoke(question.question_text)
             elif researcher == "keenable":
                 research = await KeenableSearcher().invoke(question.question_text)
             elif not researcher or researcher == "None" or researcher == "no_research":
@@ -707,29 +711,71 @@ if __name__ == "__main__":
     publish_to_metaculus = True
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
-    # Configure the bot. The `llms=` block below is commented out to use
-    # whichever default models forecasting-tools picks based on your env vars;
-    # uncomment and edit to pin specific models.
+    tier = (os.getenv("BOT_MODEL_TIER") or "free").strip().lower()
+    researcher_name = (os.getenv("BOT_RESEARCHER") or "cross_market").strip()
+    llms_config: dict[str, GeneralLlm | str] = {"researcher": researcher_name}
+
+    if tier == "free":
+        default_model = (
+            os.getenv("BOT_DEFAULT_MODEL") or "openrouter/google/gemma-4-31b-it:free"
+        ).strip()
+        parser_model = (
+            os.getenv("BOT_PARSER_MODEL") or "openrouter/google/gemma-4-26b-a4b-it:free"
+        ).strip()
+        llms_config["default"] = GeneralLlm(
+            model=default_model,
+            temperature=0.3,
+            timeout=120,
+            allowed_tries=3,
+        )
+        llms_config["parser"] = GeneralLlm(
+            model=parser_model,
+            temperature=0.0,
+            timeout=90,
+            allowed_tries=3,
+        )
+        llms_config["summarizer"] = GeneralLlm(
+            model=parser_model,
+            temperature=0.1,
+            timeout=90,
+            allowed_tries=3,
+        )
+        preds_per_report = 1
+        validation_samples = 1
+    else:
+        if os.getenv("BOT_DEFAULT_MODEL"):
+            llms_config["default"] = GeneralLlm(
+                model=os.getenv("BOT_DEFAULT_MODEL", "").strip(),
+                temperature=0.3,
+                timeout=120,
+                allowed_tries=3,
+            )
+        if os.getenv("BOT_PARSER_MODEL"):
+            llms_config["parser"] = GeneralLlm(
+                model=os.getenv("BOT_PARSER_MODEL", "").strip(),
+                temperature=0.0,
+                timeout=90,
+                allowed_tries=3,
+            )
+        preds_per_report = 5
+        validation_samples = 2
+
+    print(
+        f"⚙️  Model tier={tier} | researcher={researcher_name} | "
+        f"predictions_per_report={preds_per_report}"
+    )
+
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=5,
+        predictions_per_research_report=preds_per_report,
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
         extra_metadata_in_explanation=True,
-        # llms={
-        #     "default": GeneralLlm(
-        #         model="openrouter/openai/gpt-4o",
-        #         temperature=0.3,
-        #         timeout=40,
-        #         allowed_tries=2,
-        #     ),
-        #     "summarizer": "openai/gpt-4o-mini",
-        #     "researcher": "asknews/news-summaries",
-        #     "parser": "openai/gpt-4o-mini",
-        # },
+        llms=llms_config,
     )
+    template_bot._structure_output_validation_samples = validation_samples
 
     # Per-mode tournament URL shown in the summary banner footer. These
     # piggyback on the forecasting_tools SDK constants and need updating
